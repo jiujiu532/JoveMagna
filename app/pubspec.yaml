@@ -1,0 +1,23 @@
+name: jovecomic_app
+description: JoveComic 独立跨平台漫画阅读器（Android 正式端 · 暗幕画廊与暖棉纸）
+publish_to: none
+version: 1.0.1+15
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  crypto: ^3.0.8
+  material_ui: ^1.11.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,15 @@
+# Compiled native Go libraries and build outputs stay out of Git
+/android/app/src/main/jniLibs/
+/build/
+/.dart_tool/
+/.flutter-plugins-dependencies
+/android/local.properties
+/android/.gradle/
+/android/.kotlin/
+/android/gradlew
+/android/gradlew.bat
+/android/gradle/wrapper/gradle-wrapper.jar
+*.so
+*.dll
+*.apk
+*.aab

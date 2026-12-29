@@ -1,0 +1,383 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ============================================================================
+   DawmUI v4.0 Bundled Open-Source Variable Fonts (SIL OFL 1.1)
+   Public Sans Variable · Lora Variable · Geist Mono Variable
+   ============================================================================ */
+@font-face {
+  font-family: "Public Sans Variable";
+  src: url("./assets/fonts/public-sans-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Lora Variable";
+  src: url("./assets/fonts/lora-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono Variable";
+  src: url("./assets/fonts/geist-mono-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ============================================================================
+   Design Tokens — 无纯黑白阶梯 × 商业漫画旗舰红 × shadcn/ui 语义变量
+   ============================================================================ */
+:root,
+:root[data-theme="dark"],
+.dark {
+  /* 全平台一致的温润开源可变字体栈：Public Sans (Latin) + Noto Sans SC Variable (CJK 内置离线切片)
+     彻底切断 Windows system-ui / Microsoft YaHei UI ClearType 锐化回退 */
+  --font-sans: "Public Sans Variable", "Noto Sans SC Variable", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-serif: "Lora Variable", "Noto Sans SC Variable", Georgia, serif;
+  --font-mono: "Geist Mono Variable", "Noto Sans SC Variable", ui-monospace, SFMono-Regular, monospace;
+
+  --dk-spring: cubic-bezier(0.22, 1.18, 0.36, 1);
+  --dk-ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* 暗夜柔炭暗房阶梯（柔月白降眩光，长时阅读不刺眼） */
+  --bg: #111318;
+  --bg-subtle: #161920;
+  --surface: #1b1f27;
+  --bg-elevated: #232833;
+  --hover: rgba(228, 230, 236, 0.05);
+  --border: rgba(228, 230, 236, 0.08);
+  --border-strong: rgba(228, 230, 236, 0.15);
+  --ink: #e4e6ec;
+  --ink-2: #9aa1b0;
+  --ink-3: #6c7384;
+
+  /* 暗底通透绯红 */
+  --brand: #e83852;
+  --brand-hover: #f24a63;
+  --brand-soft: rgba(232, 56, 82, 0.15);
+  --brand-fg: #f7f6f4;
+
+  --ok: #38c982;
+  --warn: #eba748;
+  --err: #ef6363;
+
+  /* shadcn/ui semantic mapping */
+  --background: var(--bg);
+  --foreground: var(--ink);
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --popover: var(--surface);
+  --popover-foreground: var(--ink);
+  --primary: var(--brand);
+  --primary-foreground: var(--brand-fg);
+  --secondary: var(--bg-elevated);
+  --secondary-foreground: var(--ink);
+  --muted: var(--bg-subtle);
+  --muted-foreground: var(--ink-2);
+  --accent: var(--bg-elevated);
+  --accent-foreground: var(--ink);
+  --destructive: var(--err);
+  --destructive-foreground: #f7f6f4;
+  --input: var(--border-strong);
+  --ring: var(--brand);
+  --radius: 0.65rem;
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"],
+html.light {
+  /* 温润暖柔纸浅色阶梯（微暖米纸底 + 柔和深炭墨，彻底消除冷白黑字刺眼疲劳） */
+  --bg: #f6f5f2;
+  --bg-subtle: #eeede8;
+  --surface: #fbfbf9;
+  --bg-elevated: #e6e4de;
+  --hover: rgba(42, 45, 52, 0.045);
+  --border: rgba(42, 45, 52, 0.085);
+  --border-strong: rgba(42, 45, 52, 0.15);
+  --ink: #2a2d34;
+  --ink-2: #5d626e;
+  --ink-3: #838894;
+
+  /* 浅纸收敛绯红，不荧光扎眼 */
+  --brand: #d92642;
+  --brand-hover: #be1e37;
+  --brand-soft: rgba(217, 38, 66, 0.09);
+  --brand-fg: #fbfbf9;
+
+  --ok: #1ea861;
+  --warn: #d48216;
+  --err: #d84a4a;
+
+  --background: var(--bg);
+  --foreground: var(--ink);
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --popover: var(--surface);
+  --popover-foreground: var(--ink);
+  --primary: var(--brand);
+  --primary-foreground: var(--brand-fg);
+  --secondary: var(--bg-subtle);
+  --secondary-foreground: var(--ink);
+  --muted: var(--bg-subtle);
+  --muted-foreground: var(--ink-2);
+  --accent: var(--bg-elevated);
+  --accent-foreground: var(--ink);
+  --destructive: var(--err);
+  --destructive-foreground: #fbfbf9;
+  --input: var(--border-strong);
+  --ring: var(--brand);
+
+  color-scheme: light;
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-serif: var(--font-serif);
+  --font-mono: var(--font-mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg);
+    color: var(--ink);
+    caret-color: var(--brand);
+    overflow-x: hidden;
+    letter-spacing: 0.005em;
+    font-synthesis-weight: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .font-mono {
+    font-feature-settings: "zero" 0;
+  }
+
+  ::selection {
+    background-color: var(--brand-soft);
+    color: var(--ink);
+  }
+
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 999px;
+  }
+}
+
+/* ============================================================================
+   View Transitions 圆形扩散零拖尾基础设施（DawmUI 铁律 5）
+   ============================================================================ */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  will-change: clip-path;
+}
+::view-transition-old(root) {
+  z-index: 1;
+}
+::view-transition-new(root) {
+  z-index: 9999;
+}
+.theme-transitioning *,
+.theme-transitioning *::before,
+.theme-transitioning *::after {
+  transition: none !important;
+}
+
+/* ============================================================================
+   DawmUI 物理微交互样式（磁吸刻度滑块 · 弹性拉伸开关 · 等宽胶囊）
+   ============================================================================ */
+.dk-mag-track {
+  position: relative;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+}
+.dk-mag-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--border-strong);
+  border-radius: 2px;
+}
+.dk-mag-fill {
+  position: absolute;
+  left: 0;
+  height: 2px;
+  background: var(--brand);
+  border-radius: 2px;
+  transition: width 0.22s var(--dk-spring);
+}
+.dk-mag-ticks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+.dk-mag-tick {
+  width: 1.5px;
+  height: 7px;
+  border-radius: 1px;
+  background: var(--ink-3);
+  transition: height 0.22s var(--dk-spring), background 0.16s ease;
+}
+.dk-mag-tick.active {
+  height: 13px;
+  background: var(--brand);
+}
+.dk-mag-thumb {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 2px solid var(--brand);
+  box-shadow: 0 2px 6px rgba(15, 17, 21, 0.25);
+  transform: translate(-50%, -50%);
+  transition: left 0.22s var(--dk-spring), transform 0.18s var(--dk-spring);
+}
+.dk-reset-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  background: var(--err);
+  opacity: 0;
+  transform: scale(0.45);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.24s var(--dk-spring);
+}
+.dk-reset-dot.dirty {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.dk-stretch-sw {
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  padding: 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.22s ease, border-color 0.22s ease;
+}
+.dk-stretch-sw[aria-checked="true"] {
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.dk-stretch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #f5f7fb;
+  box-shadow: 0 1px 3px rgba(15, 17, 21, 0.3);
+  transition: transform 0.32s var(--dk-spring), width 0.16s ease;
+}
+.dk-stretch-sw:active .dk-stretch-knob {
+  width: 24px;
+}
+.dk-stretch-sw[aria-checked="true"] .dk-stretch-knob {
+  transform: translateX(18px);
+}
+.dk-stretch-sw[aria-checked="true"]:active .dk-stretch-knob {
+  transform: translateX(12px);
+  width: 24px;
+}
+
+.dk-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,37 @@
+.owner-entry {
+  background: radial-gradient(ellipse 70% 70% at 50% 30%, var(--bg-elevated), transparent), var(--bg);
+}
+
+.owner-filmstrip {
+  height: 0.375rem;
+  background: repeating-linear-gradient(to right, var(--ink-2) 0 0.5rem, transparent 0.5rem 0.875rem);
+  mask-image: linear-gradient(to right, var(--ink), transparent);
+  opacity: 0.45;
+}
+
+.owner-entry [aria-invalid='true'] {
+  border-color: var(--err);
+}
+
+.owner-entry [role='alert'] {
+  color: var(--ink);
+}
+
+.owner-resume {
+  display: none;
+}
+
+body[data-owner-checking] {
+  visibility: hidden;
+}
+
+body[data-owner-checking] .owner-resume {
+  visibility: visible;
+  display: grid;
+  place-items: center;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: var(--bg);
+  color: var(--ink-2);
+}
