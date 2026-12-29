@@ -49,6 +49,8 @@ Thumbs.db
 AGENTS.md
 CLAUDE.md
 GEMINI.md
+/PRODUCT.md
+/DESIGN.md
 *.local.md
 
 # Go v2 本地依赖、构建产物、账号和独立参考仓
@@ -74,3 +76,8 @@ tags.json
 *.keystore
 *.apk
 *.aab
+
+# Build caches & local machine paths
+**/.gradle/
+**/.dart_tool/
+**/local.properties

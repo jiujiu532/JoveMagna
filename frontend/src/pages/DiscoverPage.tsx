@@ -522,7 +522,7 @@ export function DiscoverPage({
           </div>
         ) : batch && !batch.done && (
           <p role="status" className="text-xs text-[var(--ink-2)] tabular-nums">
-            正在汇总来源 · {batch.completed}/{batch.total}{items.length > 0 && '，可先打开已加载的作品'}
+            {batch.local_count ? `书库命中 ${batch.local_count} 部 · 正在补搜` : '正在汇总来源'} · {batch.completed}/{batch.total}{items.length > 0 && '，可先打开已加载的作品'}
           </p>
         )}
 

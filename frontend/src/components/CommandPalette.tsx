@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import {
   Bookmark,
+  BookOpen,
+  Library,
   Compass,
   Download,
   History,
@@ -30,7 +32,7 @@ import {
 } from '@/components/ui/dialog'
 import type { ThemeMode } from '@/lib/theme'
 
-export type NavPage = 'discover' | 'library' | 'history' | 'downloads' | 'settings'
+export type NavPage = 'discover' | 'catalog' | 'jm' | 'library' | 'history' | 'downloads' | 'settings'
 
 interface CommandPaletteProps {
   open: boolean
@@ -129,6 +131,20 @@ export function CommandPalette({
             <Compass />
             <span>发现画廊</span>
             <CommandShortcut>G D</CommandShortcut>
+          </CommandItem>
+          <CommandItem value="nav-catalog 作品目录 书库 标签" onSelect={() => {
+            onNavigate('catalog')
+            onOpenChange(false)
+          }}>
+            <Library />
+            <span>个人书库与标签</span>
+          </CommandItem>
+          <CommandItem value="nav-jm JMComic 专区" onSelect={() => {
+            onNavigate('jm')
+            onOpenChange(false)
+          }}>
+            <BookOpen />
+            <span>JM 专区</span>
           </CommandItem>
           <CommandItem
             value="nav-library 书架 收藏"

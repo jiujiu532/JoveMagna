@@ -19,11 +19,12 @@ type browseQuery struct {
 }
 
 type browseSnapshot struct {
-	Items     []sources.MangaCard `json:"items"`
-	Completed int                 `json:"completed"`
-	Total     int                 `json:"total"`
-	Failed    int                 `json:"failed"`
-	Done      bool                `json:"done"`
+	Items      []sources.MangaCard `json:"items"`
+	Completed  int                 `json:"completed"`
+	Total      int                 `json:"total"`
+	Failed     int                 `json:"failed"`
+	Done       bool                `json:"done"`
+	LocalCount int                 `json:"local_count,omitempty"`
 }
 
 func (s *Server) serveBrowse(w http.ResponseWriter, r *http.Request, q browseQuery) {
@@ -49,14 +50,36 @@ func (s *Server) serveBrowse(w http.ResponseWriter, r *http.Request, q browseQue
 		}
 	}
 
-	final := s.fetchBrowse(r.Context(), q, send)
+	// 旧数组仍按原来源聚合；流式搜索先返回已有记录，再按来源与完整地址去重合入。
+	epoch := s.sourceEpoch.Load()
+	var local []sources.MangaCard
+	progress := send
+	if send != nil && q.kind == "search" && q.keyword != "" && s.catalog != nil {
+		for _, entry := range s.catalog.Cards(q.keyword, q.source, 100) {
+			local = append(local, entry.MangaCard)
+		}
+		if len(local) > 0 {
+			total := len(s.sources)
+			if q.source != "" {
+				total = 1
+			}
+			if total > 0 && send(browseSnapshot{Items: local, Total: total, LocalCount: len(local)}) != nil {
+				return
+			}
+			progress = func(frame browseSnapshot) error { return send(s.mergeLocal(local, frame)) }
+		}
+	}
+	final := s.fetchBrowse(r.Context(), q, progress)
 	if !final.Done || r.Context().Err() != nil {
 		return
 	}
 	if send != nil {
-		_ = send(final)
+		_ = send(s.mergeLocal(local, final))
 	} else {
 		writeJSON(w, http.StatusOK, final.Items)
+	}
+	if s.sourceEpoch.Load() == epoch {
+		s.rememberCards(final.Items)
 	}
 }
 
@@ -75,6 +98,9 @@ func (s *Server) fetchBrowse(parent context.Context, q browseQuery, progress fun
 	timeout := 8 * time.Second
 	if src := s.findSource(q.source); src != nil {
 		targets = []sources.Source{src}
+	} else if q.source != "" {
+		// 已收录的来源可能暂时停用；不能把限定来源的查询悄悄发给所有站点。
+		return browseSnapshot{Items: []sources.MangaCard{}, Total: 1, Completed: 1, Failed: 1, Done: true}
 	} else if q.kind == "search" {
 		timeout = 5 * time.Second
 	}

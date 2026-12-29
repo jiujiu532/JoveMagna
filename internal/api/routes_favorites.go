@@ -29,48 +29,78 @@ func (s *Server) handleFavoritesAdd(w http.ResponseWriter, r *http.Request) {
 		Source string `json:"source"`
 		Group  string `json:"group"`
 	}
-	if err := decodeJSON(r, &body); err != nil || body.URL == "" {
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.URL) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing url"})
 		return
 	}
+	body.URL, body.Source = strings.TrimSpace(body.URL), strings.TrimSpace(body.Source)
+	if body.Source == "" {
+		if src := s.findSource(body.URL); src != nil {
+			body.Source = src.Name()
+		}
+	}
 	cover := body.Cover
 	if src := s.findSource(body.Source); src != nil {
+		body.Source = src.Name()
 		if norm := src.NormalizeCover(cover); norm != "" {
 			cover = norm
 		}
 	}
-	s.favs.Add(body.Title, body.URL, cover, body.Source, body.Group)
+	s.rememberCards([]sources.MangaCard{{Title: body.Title, URL: body.URL, Cover: cover, Source: body.Source}})
+	res := s.favs.AddMany([]store.FavoriteItem{{Title: body.Title, URL: body.URL, Cover: cover, Source: body.Source}}, body.Group)
+	if res.Failed != 0 {
+		ownerError(w, http.StatusInternalServerError, "无法保存收藏，请检查书架文件或磁盘空间")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleFavoritesRemove(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		URL string `json:"url"`
+		URL    string `json:"url"`
+		Source string `json:"source"`
 	}
-	if err := decodeJSON(r, &body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad json"})
+	if err := decodeJSON(r, &body); err != nil || body.URL == "" {
+		ownerError(w, http.StatusBadRequest, "请提供作品地址")
 		return
 	}
-	s.favs.Remove(body.URL)
+	if f, ambiguous := s.shelfMatch(body.Source, body.URL, true); ambiguous {
+		ownerError(w, http.StatusConflict, "匹配到多条收藏，请在书架选择具体来源")
+		return
+	} else if f.URL != "" {
+		if err := s.favs.Remove(f.Source, f.URL); err != nil {
+			ownerError(w, http.StatusInternalServerError, "未能保存书架变更")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleFavoritesUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		URL   string `json:"url"`
-		Group string `json:"group"`
+		URL    string `json:"url"`
+		Source string `json:"source"`
+		Group  string `json:"group"`
 	}
-	if err := decodeJSON(r, &body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad json"})
+	if err := decodeJSON(r, &body); err != nil || body.URL == "" {
+		ownerError(w, http.StatusBadRequest, "请提供作品地址")
 		return
 	}
-	s.favs.UpdateGroup(body.URL, body.Group)
+	if f, ambiguous := s.shelfMatch(body.Source, body.URL, true); ambiguous {
+		ownerError(w, http.StatusConflict, "匹配到多条收藏，请在书架选择具体来源")
+		return
+	} else if f.URL != "" {
+		if err := s.favs.UpdateGroup(f.Source, f.URL, body.Group); err != nil {
+			ownerError(w, http.StatusInternalServerError, "未能保存分组变更")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleFavoritesCheck(w http.ResponseWriter, r *http.Request) {
 	u := r.URL.Query().Get("url")
-	writeJSON(w, http.StatusOK, map[string]bool{"favorited": s.favs.IsFavorited(u)})
+	writeJSON(w, http.StatusOK, map[string]bool{"favorited": s.shelfURL(r.URL.Query().Get("source"), u, true) != ""})
 }
 
 func (s *Server) handleFavoritesAddGroup(w http.ResponseWriter, r *http.Request) {
@@ -132,6 +162,9 @@ func (s *Server) handleFavoritesImportURLs(w http.ResponseWriter, r *http.Reques
 		})
 	}
 	res := s.favs.AddMany(pending, body.Group)
+	if res.Added > 0 {
+		s.seedCatalog()
+	}
 	res.Failed += failed
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
@@ -155,6 +188,10 @@ func (s *Server) handleFavoritesSyncFromSource(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "未知漫画源"})
 		return
 	}
+	if src.Name() == "JMComic" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请在 JM 专区预览并确认导入"})
+		return
+	}
 	if !s.sessions.HasCookie(src.Name()) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "尚未保存该源 Cookie，请先在设置页配置"})
 		return
@@ -176,6 +213,9 @@ func (s *Server) handleFavoritesSyncFromSource(w http.ResponseWriter, r *http.Re
 		})
 	}
 	res := s.favs.AddMany(items, body.Group)
+	if res.Added > 0 {
+		s.seedCatalog()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"added":   res.Added,
@@ -221,6 +261,7 @@ func (s *Server) handleFavoritesCheckUpdates(w http.ResponseWriter, r *http.Requ
 		if src == nil {
 			continue
 		}
+		_, fav.URL = s.catalog.Resolve(src.Name(), fav.URL)
 		wg.Add(1)
 		go func(f store.FavoriteItem) {
 			defer wg.Done()
@@ -285,6 +326,7 @@ func (s *Server) handleReadingHistoryAdd(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.favs.AddReadingLog(entry)
+	s.rememberCards([]sources.MangaCard{{Title: entry.MangaTitle, URL: entry.MangaURL, Cover: entry.Cover, Source: entry.Source}})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

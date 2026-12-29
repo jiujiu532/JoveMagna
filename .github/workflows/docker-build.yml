@@ -15,6 +15,7 @@ on:
       - '.gitattributes'
       - '.editorconfig'
       - 'docs/**'
+      - 'app/**'
       - '.trellis/**'
       - '.claude/**'
   workflow_dispatch:

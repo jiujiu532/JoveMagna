@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 import type { MangaCard as MangaCardType, ReadingLogEntry } from '@/types'
 
 interface Props {
+  reading: boolean
   onSelectManga: (manga: MangaCardType) => void
   onContinueRead: (entry: ReadingLogEntry) => void
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void
@@ -90,7 +91,7 @@ function classifyTimeBucket(timeStr: string): '今天' | '近 7 天' | '更早' 
   return '更早'
 }
 
-export function HistoryPage({ onSelectManga, onContinueRead, onNotify }: Props) {
+export function HistoryPage({ reading, onSelectManga, onContinueRead, onNotify }: Props) {
   const [history, setHistory] = useState<ReadingLogEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
@@ -98,12 +99,23 @@ export function HistoryPage({ onSelectManga, onContinueRead, onNotify }: Props) 
   const [timeFilter, setTimeFilter] = useState<TimeBucket>('all')
 
   useEffect(() => {
-    setLoading(true)
-    api
-      .getReadingHistory()
-      .then((res) => setHistory(res || []))
-      .finally(() => setLoading(false))
-  }, [])
+    if (reading) return
+    let generation = 0
+    const reload = () => {
+      const current = ++generation
+      setLoading(true)
+      api.getReadingHistory()
+        .then((res) => { if (current === generation) setHistory(res || []) })
+        .catch(() => { if (current === generation) onNotify('历史暂未刷新，请稍后重试', 'error') })
+        .finally(() => { if (current === generation) setLoading(false) })
+    }
+    reload()
+    window.addEventListener('jove:history-updated', reload)
+    return () => {
+      generation++
+      window.removeEventListener('jove:history-updated', reload)
+    }
+  }, [reading])
 
   const sourceOptions = useMemo(() => {
     return Array.from(new Set(history.map((h) => h.source).filter(Boolean)))
@@ -355,7 +367,7 @@ export function HistoryPage({ onSelectManga, onContinueRead, onNotify }: Props) 
                       : 0
                   return (
                     <motion.div
-                      key={`${h.manga_url}-${h.time}`}
+                      key={JSON.stringify([h.source, h.manga_url, h.time])}
                       whileHover={{ y: -2 }}
                       transition={{ type: 'spring', stiffness: 420, damping: 28 }}
                       className="group flex items-center gap-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 transition-colors hover:border-[var(--brand)]/40 hover:shadow-xs"

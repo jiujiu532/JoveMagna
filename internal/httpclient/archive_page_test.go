@@ -56,6 +56,44 @@ func TestArchivePageSpill(t *testing.T) {
 	}
 }
 
+func TestArchiveSealAndCleanup(t *testing.T) {
+	for _, size := range []int{100, archiveMemoryLimit, archiveMemoryLimit + 1} {
+		var b ArchiveBuffer
+		defer b.Close()
+		want := bytes.Repeat([]byte{0x31}, size)
+		want[size-1] = 0x42
+		if _, err := b.Write(want[:size-1]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Write(want[size-1:]); err != nil {
+			t.Fatal(err)
+		}
+		if (b.file != nil) != (size > archiveMemoryLimit) {
+			t.Fatal("整包暂存边界错误")
+		}
+		var path string
+		if b.file != nil {
+			path = b.file.Name()
+		}
+		reader, n, err := b.Seal()
+		if err != nil || n != int64(size) {
+			t.Fatalf("归档封口失败：%d %v", n, err)
+		}
+		got, err := io.ReadAll(reader)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatal("内存转临时文件后归档不完整")
+		}
+		if err := b.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if path != "" {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("临时整包未回收")
+			}
+		}
+	}
+}
+
 func TestArchiveBufferBoundary(t *testing.T) {
 	b := new(imageBuffer)
 	defer b.Close()

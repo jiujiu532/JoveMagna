@@ -28,6 +28,9 @@ func (s *Server) handleSessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]sessItem, 0, len(s.sources))
 	for _, src := range s.sources {
+		if src.Name() == "JMComic" {
+			continue // JM 身份独立关联，不进入通用来源登录设置。
+		}
 		out = append(out, sessItem{
 			Source:                  src.Name(),
 			Icon:                    src.Icon(),
@@ -50,7 +53,7 @@ func (s *Server) handleSessionsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src := s.findSource(body.Source)
-	if src == nil {
+	if src == nil || src.Name() == "JMComic" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "未知漫画源"})
 		return
 	}
@@ -80,7 +83,7 @@ func (s *Server) handleSessionsClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src := s.findSource(body.Source)
-	if src == nil {
+	if src == nil || src.Name() == "JMComic" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "未知漫画源"})
 		return
 	}
@@ -126,6 +129,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		wg sync.WaitGroup
 	)
 	for _, src := range s.sources {
+		if src.Name() == "JMComic" {
+			continue // 提供方状态由 /api/jm/status 返回，不探测占位作品域名。
+		}
 		wg.Add(1)
 		go func(sc sources.Source) {
 			defer wg.Done()

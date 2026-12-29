@@ -66,6 +66,8 @@ type SortMode = 'recent' | 'chapters' | 'title'
 type ViewMode = 'grid' | 'list'
 type DownloadFilter = 'all' | 'downloaded' | 'undownloaded'
 
+const shelfKey = (item: Pick<FavoriteItem, 'url' | 'source'>) => JSON.stringify([item.source, item.url])
+
 function SafeCover({
   cover,
   source,
@@ -137,7 +139,7 @@ export function LibraryPage({
 
   // 多选批量管理状态
   const [selectionMode, setSelectionMode] = useState(false)
-  const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set())
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
   const [lastSelectedIdx, setLastSelectedIdx] = useState<number | null>(null)
   const [batchMoving, setBatchMoving] = useState(false)
   const [batchMoveOpen, setBatchMoveOpen] = useState(false)
@@ -160,6 +162,8 @@ export function LibraryPage({
       const res = await api.getFavorites('')
       setGroups(res.groups || [])
       setAllItems(res.items || [])
+    } catch {
+      onNotify('书架暂不可用，请稍后刷新', 'error')
     } finally {
       setLoading(false)
     }
@@ -234,14 +238,14 @@ export function LibraryPage({
 
   const toggleSelectItem = (url: string, index: number, shiftKey = false) => {
     setSelectionMode(true)
-    setSelectedUrls((prev) => {
+    setSelectedKeys((prev) => {
       const next = new Set(prev)
       if (shiftKey && lastSelectedIdx !== null) {
         const from = Math.min(lastSelectedIdx, index)
         const to = Math.max(lastSelectedIdx, index)
         for (let i = from; i <= to; i++) {
           const it = filteredItems[i]
-          if (it) next.add(it.url)
+          if (it) next.add(shelfKey(it))
         }
       } else {
         if (next.has(url)) next.delete(url)
@@ -253,20 +257,20 @@ export function LibraryPage({
   }
 
   const allFilteredSelected =
-    filteredItems.length > 0 && filteredItems.every((it) => selectedUrls.has(it.url))
+    filteredItems.length > 0 && filteredItems.every((it) => selectedKeys.has(shelfKey(it)))
 
   const toggleSelectAllFiltered = () => {
     if (allFilteredSelected) {
-      setSelectedUrls((prev) => {
+      setSelectedKeys((prev) => {
         const next = new Set(prev)
-        filteredItems.forEach((it) => next.delete(it.url))
+        filteredItems.forEach((it) => next.delete(shelfKey(it)))
         return next
       })
     } else {
       setSelectionMode(true)
-      setSelectedUrls((prev) => {
+      setSelectedKeys((prev) => {
         const next = new Set(prev)
-        filteredItems.forEach((it) => next.add(it.url))
+        filteredItems.forEach((it) => next.add(shelfKey(it)))
         return next
       })
     }
@@ -274,37 +278,50 @@ export function LibraryPage({
 
   const exitSelectionMode = () => {
     setSelectionMode(false)
-    setSelectedUrls(new Set())
+    setSelectedKeys(new Set())
     setLastSelectedIdx(null)
   }
 
+  const refreshAfterFailure = () => {
+    onNotify('书架变更未全部确认，正在重新核对', 'error')
+    exitSelectionMode()
+    void loadFavorites()
+    onStatsChanged?.()
+  }
+
   const handleBatchMoveGroup = async (targetGroup: string) => {
-    const urls = Array.from(selectedUrls)
-    if (urls.length === 0) return
+    const selected = allItems.filter((item) => selectedKeys.has(shelfKey(item)))
+    if (selected.length === 0) return
     setBatchMoving(true)
     setBatchMoveOpen(false)
     try {
-      await Promise.all(urls.map((u) => api.updateFavoriteGroup(u, targetGroup)))
+      const results = await Promise.allSettled(selected.map((item) => api.updateFavoriteGroup(item.url, targetGroup, item.source)))
+      if (results.some((result) => result.status === 'rejected')) return refreshAfterFailure()
       setAllItems((prev) =>
-        prev.map((x) => (selectedUrls.has(x.url) ? { ...x, group: targetGroup } : x)),
+        prev.map((x) => (selectedKeys.has(shelfKey(x)) ? { ...x, group: targetGroup } : x)),
       )
-      onNotify(`已将 ${urls.length} 部漫画移至「${targetGroup}」`, 'success')
+      onNotify(`已将 ${selected.length} 部漫画移至「${targetGroup}」`, 'success')
       exitSelectionMode()
+    } catch {
+      refreshAfterFailure()
     } finally {
       setBatchMoving(false)
     }
   }
 
   const handleBatchRemove = async () => {
-    const urls = Array.from(selectedUrls)
-    if (urls.length === 0) return
+    const selected = allItems.filter((item) => selectedKeys.has(shelfKey(item)))
+    if (selected.length === 0) return
     setBatchMoving(true)
     try {
-      await Promise.all(urls.map((u) => api.removeFavorite(u)))
-      setAllItems((prev) => prev.filter((x) => !selectedUrls.has(x.url)))
-      onNotify(`已批量移出 ${urls.length} 部漫画`, 'info')
+      const results = await Promise.allSettled(selected.map((item) => api.removeFavorite(item.url, item.source)))
+      if (results.some((result) => result.status === 'rejected')) return refreshAfterFailure()
+      setAllItems((prev) => prev.filter((x) => !selectedKeys.has(shelfKey(x))))
+      onNotify(`已批量移出 ${selected.length} 部漫画`, 'info')
       exitSelectionMode()
       onStatsChanged?.()
+    } catch {
+      refreshAfterFailure()
     } finally {
       setBatchMoving(false)
     }
@@ -350,14 +367,22 @@ export function LibraryPage({
   }
 
   const handleChangeGroup = async (item: FavoriteItem, nextGroup: string) => {
-    await api.updateFavoriteGroup(item.url, nextGroup)
-    setAllItems((prev) => prev.map((x) => (x.url === item.url ? { ...x, group: nextGroup } : x)))
+    try {
+      await api.updateFavoriteGroup(item.url, nextGroup, item.source)
+    } catch {
+      return refreshAfterFailure()
+    }
+    setAllItems((prev) => prev.map((x) => (shelfKey(x) === shelfKey(item) ? { ...x, group: nextGroup } : x)))
     onNotify(`已移至「${nextGroup}」`, 'success')
   }
 
   const handleRemoveFavorite = async (item: FavoriteItem) => {
-    await api.removeFavorite(item.url)
-    setAllItems((prev) => prev.filter((x) => x.url !== item.url))
+    try {
+      await api.removeFavorite(item.url, item.source)
+    } catch {
+      return refreshAfterFailure()
+    }
+    setAllItems((prev) => prev.filter((x) => shelfKey(x) !== shelfKey(item)))
     onNotify(`已移出书架：${item.title}`, 'info')
     onStatsChanged?.()
   }
@@ -561,7 +586,7 @@ export function LibraryPage({
             )}
           >
             <CheckSquare className="h-3.5 w-3.5" />
-            {selectionMode ? `退出多选 (${selectedUrls.size})` : '多选'}
+            {selectionMode ? `退出多选 (${selectedKeys.size})` : '多选'}
           </Button>
 
           <Select value={sortMode} onValueChange={(v) => setSortMode(v as SortMode)}>
@@ -652,7 +677,7 @@ export function LibraryPage({
             <div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2 lg:grid-cols-3">
               {updates.map((u) => (
                 <div
-                  key={u.url}
+                  key={shelfKey(u)}
                   className="flex items-center justify-between border-b border-[var(--border)] py-2"
                 >
                   <div className="min-w-0 pr-2">
@@ -798,10 +823,10 @@ export function LibraryPage({
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {filteredItems.map((item, idx) => {
-            const checked = selectedUrls.has(item.url)
+            const checked = selectedKeys.has(shelfKey(item))
             return (
               <motion.div
-                key={item.url}
+                key={shelfKey(item)}
                 whileHover={{ y: -3 }}
                 transition={{ type: 'spring', stiffness: 420, damping: 28 }}
                 className="group relative flex flex-col"
@@ -811,7 +836,7 @@ export function LibraryPage({
                     type="button"
                     onClick={(e) => {
                       if (selectionMode) {
-                        toggleSelectItem(item.url, idx, e.shiftKey)
+                        toggleSelectItem(shelfKey(item), idx, e.shiftKey)
                       } else {
                         onSelectManga({
                           title: item.title,
@@ -867,7 +892,7 @@ export function LibraryPage({
                     aria-pressed={checked}
                     onClick={(e) => {
                       e.stopPropagation()
-                      toggleSelectItem(item.url, idx, e.shiftKey)
+                      toggleSelectItem(shelfKey(item), idx, e.shiftKey)
                     }}
                     className={cn(
                       'absolute left-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-md border shadow-sm transition-all duration-150',
@@ -929,7 +954,7 @@ export function LibraryPage({
                   type="button"
                   onClick={(e) => {
                     if (selectionMode) {
-                      toggleSelectItem(item.url, idx, e.shiftKey)
+                      toggleSelectItem(shelfKey(item), idx, e.shiftKey)
                     } else {
                       onSelectManga({
                         title: item.title,
@@ -972,10 +997,10 @@ export function LibraryPage({
 
           <div className="divide-y divide-[var(--border)]">
             {filteredItems.map((item, idx) => {
-              const checked = selectedUrls.has(item.url)
+              const checked = selectedKeys.has(shelfKey(item))
               return (
                 <div
-                  key={item.url}
+                  key={shelfKey(item)}
                   className={cn(
                     'group flex flex-col gap-3 px-4 py-2.5 transition-colors sm:flex-row sm:items-center',
                     checked ? 'bg-[var(--brand-soft)]/70' : 'hover:bg-[var(--hover)]',
@@ -984,11 +1009,11 @@ export function LibraryPage({
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <Checkbox
                       checked={checked}
-                      onCheckedChange={() => toggleSelectItem(item.url, idx, false)}
+                      onCheckedChange={() => toggleSelectItem(shelfKey(item), idx, false)}
                       onClick={(e) => {
                         if (e.shiftKey) {
                           e.preventDefault()
-                          toggleSelectItem(item.url, idx, true)
+                          toggleSelectItem(shelfKey(item), idx, true)
                         }
                       }}
                       aria-label={`选择 ${item.title}`}
@@ -997,7 +1022,7 @@ export function LibraryPage({
                       type="button"
                       onClick={(e) => {
                         if (selectionMode) {
-                          toggleSelectItem(item.url, idx, e.shiftKey)
+                          toggleSelectItem(shelfKey(item), idx, e.shiftKey)
                         } else {
                           onSelectManga({
                             title: item.title,
@@ -1069,7 +1094,7 @@ export function LibraryPage({
 
       {/* 物理悬浮批量操作胶囊：勾选任意书架作品后平滑弹出 */}
       <AnimatePresence>
-        {selectedUrls.size > 0 && (
+        {selectedKeys.size > 0 && (
           <motion.div
             initial={{ opacity: 0, y: 24, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1078,7 +1103,7 @@ export function LibraryPage({
             className="fixed bottom-16 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface)]/96 px-4 py-2 shadow-2xl backdrop-blur-xl md:bottom-6"
           >
             <span className="text-xs font-semibold text-[var(--ink)] tabular-nums">
-              已选 {selectedUrls.size} 部
+              已选 {selectedKeys.size} 部
             </span>
 
             <Popover open={batchMoveOpen} onOpenChange={setBatchMoveOpen}>

@@ -34,6 +34,8 @@ import {
 } from '@/components/ui/sheet'
 import { startTiming, type LoadTiming } from '@/lib/userTiming'
 import { cn } from '@/lib/utils'
+import { isManifest } from '@/progress/sync'
+import { useReaderProgress } from '@/progress/useReaderProgress'
 import type { Chapter, MangaInfo } from '@/types'
 
 interface Props {
@@ -41,6 +43,7 @@ interface Props {
   chapters: Chapter[]
   initialIndex: number
   version?: 'all' | 'translated' | 'raw'
+  resume?: boolean
   onClose: () => void
   onDownloadChapter: (ch: Chapter) => void
 }
@@ -132,6 +135,7 @@ function ReaderPageImage({
   return (
     <div
       ref={registerRef}
+      data-loaded={loaded || undefined}
       className="relative w-full overflow-hidden"
       style={{ backgroundColor: pageBg }}
     >
@@ -183,16 +187,24 @@ function ReaderPageImage({
   )
 }
 
-export function ReaderModal({
+export function ReaderModal(props: Props) {
+  const { manga, chapters, initialIndex, version, resume } = props
+  const key = JSON.stringify([manga.source, manga.url, version, chapters[initialIndex]?.url, resume])
+  return <ReaderSession key={key} {...props} />
+}
+
+function ReaderSession({
   manga,
   chapters,
   initialIndex,
   version = 'all',
+  resume = false,
   onClose,
   onDownloadChapter,
 }: Props) {
   const [chIdx, setChIdx] = useState(initialIndex)
   const [images, setImages] = useState<string[]>([])
+  const [manifest, setManifest] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [chromeVisible, setChromeVisible] = useState(true)
@@ -202,7 +214,7 @@ export function ReaderModal({
   const [firstLoaded, setFirstLoaded] = useState(false)
   const pendingSwitch = useRef<LoadTiming>(undefined)
 
-  const switchChapter = useCallback((next: SetStateAction<number>) => {
+  const changeChapter = useCallback((next: SetStateAction<number>) => {
     firstPageTiming?.cancel()
     pendingSwitch.current = startTiming('reader-switch')
     setFirstLoaded(false)
@@ -286,6 +298,7 @@ export function ReaderModal({
     setLoading(true)
     setError('')
     setImages([])
+    setManifest('')
     setFirstLoaded(false)
     setCurrentPage(1)
     pageElsRef.current = []
@@ -293,10 +306,11 @@ export function ReaderModal({
     scrollRef.current?.scrollTo({ top: 0 })
 
     api.getChapterImages(chapter.url, manga.source, signal)
-      .then(({ images }) => {
+      .then(({ images, manifest }) => {
         if (signal.aborted) return
         if (!images?.length || images.some((url) => !url?.trim())) throw new Error()
         setImages(images)
+        setManifest(isManifest(manifest) ? manifest : '')
         setFirstPageTiming(timing)
         setLoading(false)
       })
@@ -312,22 +326,15 @@ export function ReaderModal({
     }
   }, [chapter?.url, chIdx, manga.source, reloadSeed])
 
-  // 当前章交给浏览器按视口加载，不再争抢首图带宽。第一张成功后才记历史。
-  useEffect(() => {
-    if (!firstLoaded || !chapter) return
-    void api.addReadingHistory({
-      manga_title: manga.title,
-      manga_url: manga.url,
-      cover: manga.cover,
-      source: manga.source,
-      chapter_title: chapter.title,
-      chapter_url: chapter.url,
-      chapter_index: chIdx,
-      version,
-      page: 1,
-      total_pages: images.length,
-    }).catch(() => {})
-  }, [firstLoaded])
+  const { switchChapter, jumpToPage, notice, finish } = useReaderProgress({
+    manga, chapters, index: chIdx, version, resume, firstLoaded, manifest,
+    total: loading ? 0 : images.length,
+    scrollRef, pagesRef: pageElsRef, setPage: setCurrentPage, changeChapter,
+  })
+  const closeReader = useCallback(() => {
+    finish()
+    onClose()
+  }, [finish, onClose])
 
   const nearEnd = firstLoaded && images.length - currentPage <= 3
   useEffect(() => {
@@ -353,9 +360,10 @@ export function ReaderModal({
           overlayClosedAtRef.current = Date.now()
           setTocOpen(false)
         } else {
-          onClose()
+          closeReader()
         }
       }
+      if (e.defaultPrevented) return
       if (e.key === 'ArrowLeft' && hasPrev) switchChapter((i) => i - 1)
       if (e.key === 'ArrowRight' && hasNext) switchChapter((i) => i + 1)
       if (e.key === '+' || e.key === '=') {
@@ -373,7 +381,7 @@ export function ReaderModal({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [hasPrev, hasNext, onClose, tocOpen, settingsOpen, switchChapter])
+  }, [hasPrev, hasNext, closeReader, tocOpen, settingsOpen, switchChapter])
 
   const handleScroll = () => {
     const el = scrollRef.current
@@ -390,26 +398,6 @@ export function ReaderModal({
       }
     }
     lastScrollTopRef.current = st
-
-    if (images.length === 0) return
-    const ratio = st / Math.max(1, el.scrollHeight - el.clientHeight)
-    const p = Math.min(images.length, Math.max(1, Math.round(ratio * (images.length - 1)) + 1))
-    setCurrentPage(p)
-  }
-
-  const jumpToPage = (targetPage: number) => {
-    const idx = Math.max(0, Math.min(images.length - 1, targetPage - 1))
-    const targetEl = pageElsRef.current[idx]
-    if (targetEl) {
-      targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    } else if (scrollRef.current && images.length > 1) {
-      const maxScroll = scrollRef.current.scrollHeight - scrollRef.current.clientHeight
-      scrollRef.current.scrollTo({
-        top: (idx / (images.length - 1)) * maxScroll,
-        behavior: 'smooth',
-      })
-    }
-    setCurrentPage(idx + 1)
   }
 
   const filteredToc = useMemo(() => {
@@ -453,7 +441,7 @@ export function ReaderModal({
           <div className="flex min-w-0 items-center gap-2.5 rounded-full border border-white/10 bg-[#14171d]/82 py-1.5 pl-1.5 pr-4 text-[#eef1f6] shadow-lg backdrop-blur-xl">
             <button
               type="button"
-              onClick={onClose}
+              onClick={closeReader}
               title="返回详情 (Esc)"
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[#eef1f6] transition hover:bg-[var(--brand)]"
             >
@@ -628,6 +616,9 @@ export function ReaderModal({
       {/* 无缝条漫主滚动画布 */}
       <div
         ref={scrollRef}
+        tabIndex={0}
+        role="region"
+        aria-label="漫画正文"
         onScroll={handleScroll}
         onClick={() => setChromeVisible((v) => !v)}
         className="flex-1 overflow-y-auto"
@@ -739,7 +730,7 @@ export function ReaderModal({
 
               <button
                 type="button"
-                onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+                onClick={() => jumpToPage(1)}
                 className="mt-3 inline-flex items-center gap-1 text-xs opacity-55 transition hover:opacity-100"
               >
                 <ArrowUp className="h-3 w-3" />
@@ -749,6 +740,8 @@ export function ReaderModal({
           </div>
         )}
       </div>
+
+      {notice}
 
       {/* 工具栏收起时的右下角极轻盈页码浮标（不挡漫画，随时掌握进度） */}
       <AnimatePresence>
@@ -798,6 +791,16 @@ export function ReaderModal({
               aria-valuemax={Math.max(1, images.length)}
               aria-valuenow={currentPage}
               tabIndex={0}
+              onKeyDown={(e) => {
+                const pages: Record<string, number> = {
+                  ArrowLeft: currentPage - 1, ArrowDown: currentPage - 1,
+                  ArrowRight: currentPage + 1, ArrowUp: currentPage + 1,
+                  Home: 1, End: images.length,
+                }
+                if (!Object.hasOwn(pages, e.key)) return
+                e.preventDefault()
+                jumpToPage(pages[e.key])
+              }}
               onClick={(e) => {
                 if (images.length <= 1) return
                 const rect = e.currentTarget.getBoundingClientRect()

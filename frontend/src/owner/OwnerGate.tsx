@@ -16,7 +16,14 @@ function failed(operation: Operation, error: unknown): GateState {
   if (status === 403) {
     return operation === 'login' ? { page: 'failed', error: '登录被拒绝，请检查本站地址。' } : { page: 'https' }
   }
-  if (status === 401) return operation === 'login' ? { page: 'login', error: '密码不正确，请重试。' } : expired
+  if (status === 401) {
+    return operation === 'login'
+      ? {
+          page: 'login',
+          error: '本站站主密码不正确。请使用初始化时设置的密码，不是漫画源的密码。忘记密码时，请先停服，再用运行服务的系统账号执行 ./jovecomic --owner-reset。',
+        }
+      : expired
+  }
   if (status === 429) {
     const message = '尝试次数过多，请稍后重试。'
     return operation === 'login' ? { page: 'login', error: message } : { page: 'failed', error: message }

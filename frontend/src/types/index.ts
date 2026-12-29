@@ -19,6 +19,7 @@ export interface MangaInfo {
   url: string
   cover: string
   description: string
+  media_disabled?: boolean
   genres: string
   source: string
 }
@@ -33,6 +34,9 @@ export interface MangaDetailResponse {
   info: MangaInfo
   chapters: Chapter[]
   favorited: boolean
+  work_id?: string
+  tags_enabled?: boolean
+  stale?: boolean
 }
 
 export interface CrossSourceMatch {

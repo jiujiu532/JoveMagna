@@ -99,7 +99,7 @@ export function DownloadDrawer({ status, open, onToggle, onOpenFullPage }: Props
             exit={{ opacity: 0, y: 20, scale: 0.94 }}
             transition={{ type: 'spring', stiffness: 420, damping: 30 }}
             onClick={() => onToggle(true)}
-            className="fixed bottom-16 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface)]/94 px-4 py-2 text-xs shadow-2xl backdrop-blur-xl transition-colors hover:border-[var(--brand)]/50 md:bottom-5"
+            className="fixed bottom-16 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface)]/94 px-4 py-2 text-xs shadow-2xl backdrop-blur-xl transition-colors hover:border-[var(--brand)]/50 lg:bottom-5"
           >
             <span className="flex items-center gap-2">
               <span

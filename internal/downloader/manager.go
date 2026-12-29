@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -148,7 +149,7 @@ type Manager struct {
 	subsMu sync.Mutex
 	subs   map[chan []byte]struct{}
 
-	onComplete OnChapterComplete
+	onComplete func(source, mangaURL, chapterNum string, isRaw bool)
 	stopTicker chan struct{}
 }
 
@@ -168,6 +169,14 @@ func NewManager(engine *httpclient.Engine, chConc, imgConc int) *Manager {
 }
 
 func (m *Manager) SetOnChapterComplete(fn OnChapterComplete) {
+	if fn == nil {
+		m.SetOnSourceComplete(nil)
+		return
+	}
+	m.SetOnSourceComplete(func(_ string, raw, number string, isRaw bool) { fn(raw, number, isRaw) })
+}
+
+func (m *Manager) SetOnSourceComplete(fn func(source, mangaURL, chapterNum string, isRaw bool)) {
 	m.mu.Lock()
 	m.onComplete = fn
 	m.mu.Unlock()
@@ -241,7 +250,7 @@ func (m *Manager) addLog(line string) {
 func (m *Manager) Logs() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]string(nil), m.logs...)
+	return append([]string{}, m.logs...)
 }
 
 func (m *Manager) speedSampler() {
@@ -422,6 +431,11 @@ func (m *Manager) runTask(t *chapterTask) {
 func (m *Manager) downloadChapter(t *chapterTask, images []string) error {
 	safeManga := SanitizeFilename(t.mangaTitle)
 	chDirName := FormatChapterDir(t.chapterNum, t.isRaw)
+	// 原生 JM 资源键绑定完整清单。不同版本分目录保留，避免已通过格式检查的旧页混入新章。
+	if t.sourceName == "JMComic" && len(images) != 0 && strings.HasPrefix(images[0], "https://jmcomic.invalid/v1/media/np-") {
+		version := sha256.Sum256([]byte(strings.Join(images, "\x00")))
+		chDirName += fmt.Sprintf("-jm-%x", version[:8])
+	}
 	chDir := filepath.Join(t.saveDir, safeManga, chDirName)
 	if err := os.MkdirAll(chDir, 0o755); err != nil {
 		return fmt.Errorf("创建目录失败: %s", queueError(err))
@@ -563,7 +577,7 @@ func (m *Manager) finishTask(t *chapterTask, err error) {
 	m.mu.Unlock()
 	m.addLog(fmt.Sprintf("[完成] %s — %s (%d 张)", t.mangaTitle, t.title, t.progress))
 	if cb != nil && t.mangaURL != "" {
-		cb(t.mangaURL, t.chapterNum, t.isRaw)
+		cb(t.sourceName, t.mangaURL, t.chapterNum, t.isRaw)
 	}
 }
 
@@ -639,7 +653,7 @@ func (m *Manager) Status() StatusPayload {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	live := m.liveSpeedKBps
-	hist := append([]float64(nil), m.speedHistory...)
+	hist := append([]float64{}, m.speedHistory...)
 	snaps := make([]TaskSnapshot, 0, len(m.tasks))
 	done, failed, downloading := 0, 0, 0
 	for _, t := range m.tasks {

@@ -5,6 +5,7 @@ export interface BrowseSnapshot {
   completed: number
   total: number
   failed: number
+  local_count?: number
   done: boolean
 }
 

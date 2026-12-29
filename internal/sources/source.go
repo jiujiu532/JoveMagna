@@ -22,13 +22,14 @@ type MangaCard struct {
 }
 
 type MangaInfo struct {
-	Title       string `json:"title"`
-	MangaID     string `json:"manga_id"`
-	URL         string `json:"url"`
-	Cover       string `json:"cover"`
-	Description string `json:"description"`
-	Genres      string `json:"genres"`
-	Source      string `json:"source"`
+	Title         string `json:"title"`
+	MangaID       string `json:"manga_id"`
+	URL           string `json:"url"`
+	Cover         string `json:"cover"`
+	Description   string `json:"description"`
+	Genres        string `json:"genres"`
+	Source        string `json:"source"`
+	MediaDisabled bool   `json:"media_disabled,omitempty"`
 }
 
 type Chapter struct {

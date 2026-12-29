@@ -13,6 +13,25 @@ import (
 	"jovecomic/internal/store"
 )
 
+func TestEmptyDownloadLists(t *testing.T) {
+	account, dir := testAccount(t)
+	s := platformFixture(t, dir)
+	s.account = account
+	s.dl = downloader.NewManager(s.engine, 1, 1)
+	h := s.Handler(false)
+	device := loginTestDevice(t, h)
+	for _, path := range []string{"/api/download/history", "/api/download/logs", "/api/reading-history"} {
+		got := requestOwner(t, h, "GET", path, "", device, 200)
+		if !bytes.Equal(bytes.TrimSpace(got.Body.Bytes()), []byte("[]")) {
+			t.Errorf("%s 空记录应为数组，得到 %s", path, got.Body.String())
+		}
+	}
+	status := requestOwner(t, h, "GET", "/api/download/status", "", device, 200)
+	if !bytes.Contains(status.Body.Bytes(), []byte(`"speed_history":[]`)) {
+		t.Error("初始速度历史应为空数组")
+	}
+}
+
 // 先从正式图片代理读完同一份清单，再计时。两条路径的缓存预置和文件夹均相互独立。
 func TestReadThenDownload(t *testing.T) {
 	for _, op := range []string{"disk", "zip"} {
