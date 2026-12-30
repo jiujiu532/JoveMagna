@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,12 @@ func (s *Server) resourceKey(src sources.Source, raw string) string {
 }
 
 func (s *Server) image(ctx context.Context, src sources.Source, raw string, cover, visible bool) ([]byte, string, error) {
+	if s.jm.Enabled() && raw != "" && s.jm.NormalizeCover(raw) == raw {
+		src = s.jm
+	}
+	if src != nil && src.Name() == "JMComic" && (raw == "" || src.NormalizeCover(raw) != raw) {
+		return nil, "", errors.New("JM 图片不属于当前提供方")
+	}
 	key := s.resourceKey(src, raw)
 	if cover {
 		key = "cover:" + key

@@ -63,10 +63,13 @@ type favoritesFile struct {
 }
 
 type FavoritesStore struct {
-	mu   sync.RWMutex
-	dir  string
-	file string
-	data favoritesFile
+	// 启动装配时可注入只读身份查询。未启用个人目录时以来源与原始链接判重。
+	WorkKey func(source, raw string) string
+	mu      sync.RWMutex
+	dir     string
+	file    string
+	data    favoritesFile
+	loadErr error // 旧书架损坏时保留原件，禁止新进度或导入用空数据覆盖。
 }
 
 func NewFavoritesStore(dir string) *FavoritesStore {
@@ -90,12 +93,17 @@ func (s *FavoritesStore) Load() {
 	defer s.mu.Unlock()
 	raw, err := os.ReadFile(s.file)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			s.loadErr = err
+		}
 		return
 	}
 	var saved favoritesFile
 	if err := json.Unmarshal(raw, &saved); err != nil {
+		s.loadErr = err
 		return
 	}
+	s.loadErr = nil
 	if len(saved.Groups) == 0 {
 		saved.Groups = append([]string(nil), DefaultGroups...)
 	}
@@ -115,18 +123,32 @@ func (s *FavoritesStore) Load() {
 }
 
 func (s *FavoritesStore) saveLocked() error {
-	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+	if s.loadErr != nil {
+		return s.loadErr
+	}
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
 	raw, err := json.MarshalIndent(s.data, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := s.file + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	tmp, err := os.CreateTemp(s.dir, ".favorites-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.file)
+	if _, err = tmp.Write(raw); err == nil {
+		err = tmp.Close()
+	} else {
+		_ = tmp.Close()
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), s.file)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
 }
 
 func (s *FavoritesStore) GetGroups() []string {
@@ -210,28 +232,15 @@ func (s *FavoritesStore) IsFavorited(rawURL string) bool {
 }
 
 func (s *FavoritesStore) Add(title, rawURL, cover, sourceName, group string) {
-	if rawURL == "" {
-		return
+	s.AddMany([]FavoriteItem{{Title: title, URL: rawURL, Cover: cover, Source: sourceName}}, group)
+}
+
+// Identity 同时用于导入预览和锁内复核，避免确认时和普通收藏采用两套规则。
+func (s *FavoritesStore) Identity(source, raw string) string {
+	if s != nil && s.WorkKey != nil {
+		return s.WorkKey(source, raw)
 	}
-	if group == "" {
-		group = DefaultGroups[0]
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, item := range s.data.Items {
-		if item.URL == rawURL {
-			return
-		}
-	}
-	s.data.Items = append(s.data.Items, FavoriteItem{
-		Title:   title,
-		URL:     rawURL,
-		Cover:   cover,
-		Source:  sourceName,
-		Group:   group,
-		AddedAt: time.Now().Format("2006-01-02 15:04"),
-	})
-	_ = s.saveLocked()
+	return source + "\x00" + raw
 }
 
 type AddManyResult struct {
@@ -246,9 +255,9 @@ func (s *FavoritesStore) AddMany(items []FavoriteItem, group string) AddManyResu
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	existing := make(map[string]struct{}, len(s.data.Items))
+	works := make(map[string]bool, len(s.data.Items))
 	for _, it := range s.data.Items {
-		existing[it.URL] = struct{}{}
+		works[s.Identity(it.Source, it.URL)] = true
 	}
 	res := AddManyResult{}
 	changed := false
@@ -259,7 +268,8 @@ func (s *FavoritesStore) AddMany(items []FavoriteItem, group string) AddManyResu
 			res.Failed++
 			continue
 		}
-		if _, dup := existing[u]; dup {
+		id := s.Identity(it.Source, u)
+		if works[id] {
 			res.Skipped++
 			continue
 		}
@@ -275,48 +285,64 @@ func (s *FavoritesStore) AddMany(items []FavoriteItem, group string) AddManyResu
 			Group:   group,
 			AddedAt: now,
 		})
-		existing[u] = struct{}{}
+		works[id] = true
 		res.Added++
 		changed = true
 	}
-	if changed {
-		_ = s.saveLocked()
+	if changed && s.saveLocked() != nil {
+		s.data.Items = s.data.Items[:len(s.data.Items)-res.Added]
+		res.Failed += res.Added
+		res.Added = 0
 	}
 	return res
 }
 
-func (s *FavoritesStore) Remove(rawURL string) {
+func (s *FavoritesStore) Remove(source, rawURL string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := make([]FavoriteItem, 0, len(s.data.Items))
 	for _, it := range s.data.Items {
-		if it.URL != rawURL {
+		if it.Source != source || it.URL != rawURL {
 			next = append(next, it)
 		}
 	}
+	previous := s.data.Items
 	s.data.Items = next
-	_ = s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.data.Items = previous
+		return err
+	}
+	return nil
 }
 
-func (s *FavoritesStore) UpdateGroup(rawURL, group string) {
+func (s *FavoritesStore) UpdateGroup(source, rawURL, group string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.data.Items {
-		if s.data.Items[i].URL == rawURL {
+		if s.data.Items[i].Source == source && s.data.Items[i].URL == rawURL {
+			previous := s.data.Items[i].Group
 			s.data.Items[i].Group = group
+			if err := s.saveLocked(); err != nil {
+				s.data.Items[i].Group = previous
+				return err
+			}
 			break
 		}
 	}
-	_ = s.saveLocked()
+	return nil
 }
 
 var numRe = regexp.MustCompile(`^[\d.]+$`)
 
 func (s *FavoritesStore) UpdateDownloadHistory(rawURL, chapterNum string, isRaw bool) {
+	s.UpdateDownloadHistoryFor("", rawURL, chapterNum, isRaw)
+}
+
+func (s *FavoritesStore) UpdateDownloadHistoryFor(source, rawURL, chapterNum string, isRaw bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.data.Items {
-		if s.data.Items[i].URL != rawURL {
+		if s.data.Items[i].URL != rawURL || (source != "" && s.data.Items[i].Source != source) {
 			continue
 		}
 		if s.data.Items[i].DownloadHistory == nil {
@@ -371,7 +397,7 @@ func (s *FavoritesStore) AddDownloadLog(entry DownloadLogEntry) {
 func (s *FavoritesStore) GetDownloadLog() []DownloadLogEntry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]DownloadLogEntry(nil), s.data.DownloadLog...)
+	return append([]DownloadLogEntry{}, s.data.DownloadLog...)
 }
 
 func (s *FavoritesStore) ClearDownloadLog() {
@@ -390,7 +416,7 @@ func (s *FavoritesStore) AddReadingLog(entry ReadingLogEntry) {
 	next := make([]ReadingLogEntry, 0, len(s.data.ReadingLog)+1)
 	next = append(next, entry)
 	for _, it := range s.data.ReadingLog {
-		if it.MangaURL != entry.MangaURL {
+		if it.MangaURL != entry.MangaURL || it.Source != entry.Source {
 			next = append(next, it)
 		}
 		if len(next) >= 100 {
@@ -404,7 +430,7 @@ func (s *FavoritesStore) AddReadingLog(entry ReadingLogEntry) {
 func (s *FavoritesStore) GetReadingLog() []ReadingLogEntry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]ReadingLogEntry(nil), s.data.ReadingLog...)
+	return append([]ReadingLogEntry{}, s.data.ReadingLog...)
 }
 
 func (s *FavoritesStore) ClearReadingLog() {

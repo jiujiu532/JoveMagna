@@ -18,6 +18,7 @@ import (
 
 	"jovecomic/internal/api"
 	"jovecomic/internal/config"
+	"jovecomic/internal/jm"
 	"jovecomic/internal/owner"
 )
 
@@ -42,6 +43,15 @@ func main() {
 	cert := flag.String("tls-cert", "", "HTTPS 证书链文件")
 	key := flag.String("tls-key", "", "HTTPS 私钥文件")
 	proxy := flag.Bool("behind-tls-proxy", false, "仅接受本机 HTTPS 反向代理转发")
+	var native jmFlags
+	native.register(flag.CommandLine)
+	provider := flag.String("jm-provider", "", "兼容旧回环提供方，不可与 --jm 同用")
+	var providerKeyFile *string // 区分未指定与显式传入空路径。
+	flag.Func("jm-provider-key-file", "本机 JM 提供方专用密钥文件 `PATH`", func(path string) error {
+		providerKeyFile = &path
+		return nil
+	})
+	noCatalog := flag.Bool("no-catalog", false, "停用个人目录和标签，保留原有书架、阅读与下载")
 	version := flag.Bool("version", false, "显示程序版本并退出")
 	flag.Parse()
 	if *version {
@@ -55,11 +65,26 @@ func main() {
 		if err := setupOwner(config.DefaultDir(), *resetOwner); err != nil {
 			log.Fatal(err)
 		}
-		log.Print("站主密码已保存，请启动服务。")
+		log.Printf("站主密码已保存。请用当前系统账号和同一个 jovecomic v%s 程序启动服务，无需再次初始化。", config.AppVersion)
+		if path, err := os.Executable(); err == nil {
+			fmt.Fprintln(os.Stderr, "当前程序：", path)
+		}
 		return
 	}
 	if err := validateTransport(*host, *cert, *key, *proxy); err != nil {
 		log.Fatal(err)
+	}
+	client, err := native.build(*provider, providerKeyFile != nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	opts := api.Options{JMNative: client, JMProvider: *provider, NoCatalog: *noCatalog}
+	if providerKeyFile != nil {
+		var err error
+		opts.JMProviderKey, err = jm.LoadProviderKey(*provider, *providerKeyFile)
+		if err != nil {
+			log.Fatal(err)
+		}
 	}
 	account, err := owner.Open(config.DefaultDir())
 	if err != nil {
@@ -67,12 +92,16 @@ func main() {
 	}
 	if !account.Configured() {
 		log.Print("未设置站主密码，业务已锁定。请停服后在程序目录执行 ./jovecomic --owner-init，再启动。")
+	} else if native.login {
+		if err := loginJM(client); err != nil {
+			log.Print("JM 本人登录未完成，仅保留公开功能：", err)
+		}
 	}
 	frontFS, err := fs.Sub(embeddedDist, "dist")
 	if err != nil {
 		log.Fatal(err)
 	}
-	srv := api.NewServer(frontFS, account)
+	srv := api.NewServerWithOptions(frontFS, account, opts)
 	addr := net.JoinHostPort(*host, *port)
 	httpServer := &http.Server{
 		Addr:              addr,

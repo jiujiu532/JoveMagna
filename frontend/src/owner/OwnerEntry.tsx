@@ -56,8 +56,7 @@ function LoginForm({ state, onLogin }: { state: LoginState; onLogin: Props['onLo
           type="button"
           variant="ghost"
           size="icon"
-          aria-label="显示密码"
-          aria-pressed={visible}
+          aria-label={visible ? '隐藏密码' : '显示密码'}
           className="absolute top-0.5 right-0.5 size-11"
           disabled={state.busy}
           onClick={() => setVisible((shown) => !shown)}

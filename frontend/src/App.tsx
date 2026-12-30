@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { HelpCircle, Moon, Search, Settings, Sun, X, Zap } from 'lucide-react'
 import { toast } from 'sonner'
@@ -37,6 +37,9 @@ import type {
   MangaInfo,
   SourceInfo,
 } from '@/types'
+
+const CatalogPage = lazy(() => import('@/catalog/CatalogPage').then(({ CatalogPage }) => ({ default: CatalogPage })))
+const JMPage = lazy(() => import('@/jm/JMPage').then(({ JMPage }) => ({ default: JMPage })))
 
 const EMPTY_DL: DownloadStatusPayload = {
   tasks: [],
@@ -81,6 +84,7 @@ export default function App() {
     chapters: Chapter[]
     index: number
     version?: ChapterVersion
+    resume?: boolean
   } | null>(null)
 
   useEffect(() => {
@@ -179,6 +183,8 @@ export default function App() {
 
   const primaryTabs: { id: NavPage; label: string; count?: number }[] = [
     { id: 'discover', label: '发现' },
+    { id: 'catalog', label: '书库' },
+    { id: 'jm', label: 'JM' },
     { id: 'library', label: '书架', count: stats?.favorites || 0 },
     { id: 'history', label: '历史' },
     { id: 'downloads', label: '下载', count: dlStatus.running ? dlStatus.downloading : 0 },
@@ -237,7 +243,7 @@ export default function App() {
                 </span>
               </button>
 
-              <nav className="hidden items-center gap-1 md:flex" aria-label="主导航">
+              <nav className="hidden shrink-0 items-center gap-1 lg:flex" aria-label="主导航">
                 {primaryTabs.map((item) => {
                   const active = !selectedManga && nav === item.id
                   return (
@@ -280,7 +286,7 @@ export default function App() {
             </div>
 
             {/* 右区：内嵌搜索 + ⌘K 命令面板 + 速率胶囊 + 亮暗直切 + 帮助 + 设置 */}
-            <div className="flex flex-1 items-center justify-end gap-2">
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
               <Popover
                 open={historyOpen && (config?.search_history?.length || 0) > 0}
                 onOpenChange={setHistoryOpen}
@@ -483,7 +489,7 @@ export default function App() {
                     try {
                       const detail = await api.getMangaDetail(m.url, m.source, signal)
                       if (signal.aborted) return
-                      if (detail.chapters?.length) {
+                      if (!detail.info.media_disabled && detail.chapters?.length) {
                         setReaderState({ info: detail.info, chapters: detail.chapters, index: 0 })
                       } else {
                         setSelectedManga(m)
@@ -493,6 +499,12 @@ export default function App() {
                     }
                   }}
                 />
+              ) : nav === 'catalog' || nav === 'jm' ? (
+                <Suspense fallback={<p role="status" className="p-8 text-sm text-[var(--ink-2)]">正在打开{nav === 'jm' ? ' JM 专区' : '书库'}…</p>}>
+                  {nav === 'catalog'
+                    ? <CatalogPage onSelectManga={setSelectedManga} onNotify={notify} />
+                    : <JMPage onSelectManga={setSelectedManga} onNotify={notify} />}
+                </Suspense>
               ) : nav === 'library' ? (
                 <LibraryPage
                   sources={sources}
@@ -503,6 +515,7 @@ export default function App() {
                 />
               ) : nav === 'history' ? (
                 <HistoryPage
+                  reading={readerState !== null}
                   onSelectManga={(m) => setSelectedManga(m)}
                   onContinueRead={async (entry) => {
                     const signal = startOpening()
@@ -510,9 +523,18 @@ export default function App() {
                       notify(`正在打开 ${entry.chapter_title}...`, 'info')
                       const detail = await api.getMangaDetail(entry.manga_url, entry.source, signal)
                       if (signal.aborted) return
+                      if (detail.info.media_disabled) {
+                        setSelectedManga(detail.info)
+                        return
+                      }
                       const target = resumeChapter(detail.chapters || [], entry)
                       if (target.chapters.length) {
-                        setReaderState({ info: detail.info, ...target })
+                        if (target.index < 0) {
+                          notify('无法唯一确定上次阅读的章节，请在目录中确认', 'info')
+                          setSelectedManga(detail.info)
+                          return
+                        }
+                        setReaderState({ info: detail.info, ...target, resume: true })
                       } else {
                         setSelectedManga({
                           title: entry.manga_title,
@@ -548,7 +570,7 @@ export default function App() {
               ) : (
                 <SettingsPage
                   config={config}
-                  sources={sources}
+                  sources={sources.filter((source) => source.name !== 'JMComic')}
                   onConfigSaved={setConfig}
                   onNotify={notify}
                 />
@@ -559,7 +581,7 @@ export default function App() {
 
         {/* 移动端底部导航栏 */}
         <nav
-          className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--border)] bg-[var(--bg)]/94 py-2 backdrop-blur-xl md:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 items-center border-t border-[var(--border)] bg-[var(--bg)]/94 px-1 py-2 backdrop-blur-xl lg:hidden"
           aria-label="移动端导航"
         >
           {[...primaryTabs, { id: 'settings' as NavPage, label: '设置' }].map((item) => {
@@ -573,7 +595,7 @@ export default function App() {
                   setNav(item.id)
                 }}
                 className={cn(
-                  'relative rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors',
+                  'relative min-h-10 min-w-0 rounded-lg px-0.5 py-1.5 text-xs font-semibold transition-colors',
                   active ? 'text-[var(--brand)]' : 'text-[var(--ink-2)]',
                 )}
               >
@@ -616,6 +638,7 @@ export default function App() {
             chapters={readerState.chapters}
             initialIndex={readerState.index}
             version={readerState.version}
+            resume={readerState.resume}
             onClose={() => setReaderState(null)}
             onDownloadChapter={async (ch) => {
               try {

@@ -27,7 +27,22 @@ screenshot.png
 Thumbs.db
 .DS_Store
 
-# Packaging / local launcher helpers
+# Packaging / local launcher helpers & non-server subtrees
 scripts/
 packaging/
 启动漫画下载器.bat
+app/
+build-check/
+参考/
+cmd/jovecomic/dist/
+frontend/node_modules/
+jovecomic
+jovecomic.exe
+jovecomic.exe~
+.agent/
+.agents/
+.claude/
+.codex/
+.impeccable/
+.omo/
+.trellis/

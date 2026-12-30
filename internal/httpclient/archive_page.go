@@ -51,6 +51,34 @@ func (b *imageBuffer) Close() error {
 	return errors.Join(f.Close(), os.Remove(f.Name()))
 }
 
+// ArchiveBuffer 复用分页缓冲的溢写策略。小型整包不产生临时文件，大包也不随页数占用内存。
+// 调用方先写完整个 ZIP，再调用 Seal 一次；不论成功与否都须 Close。
+type ArchiveBuffer struct{ imageBuffer }
+
+func (b *ArchiveBuffer) Seal() (io.Reader, int64, error) {
+	if b.file == nil {
+		return bytes.NewReader(b.memory.Bytes()), int64(b.memory.Len()), nil
+	}
+	// 写文件必须先成功关闭，再从头只读打开；关闭或读取元数据失败都不能发送 200。
+	f := b.file
+	b.file = nil
+	if err := f.Close(); err != nil {
+		_ = os.Remove(f.Name())
+		return nil, 0, err
+	}
+	reader, err := os.Open(f.Name())
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return nil, 0, err
+	}
+	b.file = reader
+	info, err := reader.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	return reader, info.Size(), nil
+}
+
 type archiveFile struct {
 	io.Reader
 	io.Closer

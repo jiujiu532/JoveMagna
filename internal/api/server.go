@@ -12,12 +12,16 @@ import (
 	"time"
 
 	"jovecomic/internal/cache"
+	"jovecomic/internal/catalog"
 	"jovecomic/internal/config"
 	"jovecomic/internal/downloader"
 	"jovecomic/internal/httpclient"
+	"jovecomic/internal/jm"
 	"jovecomic/internal/owner"
+	"jovecomic/internal/progress"
 	"jovecomic/internal/sources"
 	"jovecomic/internal/store"
+	"jovecomic/internal/tags"
 )
 
 type listingCacheEntry struct {
@@ -40,6 +44,12 @@ type Server struct {
 	sessions   *store.SessionStore
 	frontendFS fs.FS
 	account    *owner.Manager
+	catalog    *catalog.Store
+	tags       *tags.Store
+	progress   *progress.Store
+	jm         *jm.Client
+	catalogErr atomic.Bool
+	diskStats  cache.Loader[store.DiskStats]
 
 	listMu    sync.RWMutex
 	listCache map[string]listingCacheEntry
@@ -50,7 +60,18 @@ type Server struct {
 	prefetch    chan struct{}
 }
 
+type Options struct {
+	JMNative      *jm.Client `json:"-"` // 站主显式启用的进程内实例，与旧回环配置互斥。
+	JMProvider    string
+	JMProviderKey string `json:"-"` // 仅启动时传入解析后的本机密钥，不进入业务配置。
+	NoCatalog     bool
+}
+
 func NewServer(frontendFS fs.FS, account *owner.Manager) *Server {
+	return NewServerWithOptions(frontendFS, account, Options{})
+}
+
+func NewServerWithOptions(frontendFS fs.FS, account *owner.Manager, opts Options) *Server {
 	// 初始化前仅显示本机配置提示，不加载私人书库，不预热真实来源。
 	if !account.Configured() {
 		return &Server{frontendFS: frontendFS, account: account}
@@ -78,9 +99,6 @@ func NewServer(frontendFS fs.FS, account *owner.Manager) *Server {
 	}
 
 	dl := downloader.NewManager(engine, c.ChapterConcurrency, c.ImageConcurrency)
-	dl.SetOnChapterComplete(func(mangaURL, chapterNum string, isRaw bool) {
-		favs.UpdateDownloadHistory(mangaURL, chapterNum, isRaw)
-	})
 
 	srv := &Server{
 		cfg:        cfg,
@@ -95,6 +113,13 @@ func NewServer(frontendFS fs.FS, account *owner.Manager) *Server {
 		listCache:  make(map[string]listingCacheEntry),
 		prefetch:   make(chan struct{}, 4),
 	}
+	srv.openPlatform(opts)
+	dl.SetOnSourceComplete(func(source, mangaURL, chapterNum string, isRaw bool) {
+		// 下载进度只跟随同来源的改址，不能把其他版本的完成记录当作本章已下。
+		if f, ambiguous := srv.shelfMatch(source, mangaURL, false); !ambiguous && f.URL != "" {
+			favs.UpdateDownloadHistoryFor(f.Source, f.URL, chapterNum, isRaw)
+		}
+	})
 	go srv.prewarmHome()
 	return srv
 }
@@ -103,6 +128,7 @@ func (s *Server) prewarmHome() {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	items := s.fetchListingItems(ctx, "popular", "", 1)
+	s.rememberCards(items)
 	if len(items) == 0 {
 		return
 	}
@@ -145,6 +171,11 @@ func (s *Server) Handler(behindTLSProxy bool) http.Handler {
 
 func (s *Server) businessRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /api/catalog", s.handleCatalog)
+	s.registerTags(mux)
+	s.registerProgress(mux)
+	s.registerJM(mux)
 
 	// Sources & browse
 	mux.HandleFunc("GET /api/sources", s.handleSources)

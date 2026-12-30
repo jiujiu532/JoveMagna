@@ -8,7 +8,7 @@ import (
 )
 
 // AppVersion 由当前程序决定，不沿用旧配置中记录的版本。
-const AppVersion = "2.1.0"
+const AppVersion = "2.3.0"
 
 type ConfigData struct {
 	DownloadDir        string   `json:"download_dir"`

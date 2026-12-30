@@ -2,9 +2,27 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readBrowse } from '../src/api/browse.ts'
 import { receiveZip } from '../src/api/zip.ts'
-import { resumeChapter } from '../src/lib/chapterVersion.ts'
+import { downloadRange, resumeChapter } from '../src/lib/chapterVersion.ts'
 
-test('历史续读保留版本；地址变动时只能在同一版本内回退', () => {
+test('下载历史不重复单篇作品名，数字与命名章节分别呈现', () => {
+  const label = (from, to, count = 1) => downloadRange({ manga_title: '日光列车', from_chapter: from, to_chapter: to, count })
+  assert.equal(label('日光列车', '日光列车'), '共 1 章')
+  assert.equal(label('序章', '序章'), '序章（共 1 章）')
+  assert.equal(label('12.5', '12.5'), '第 12.5 话（共 1 章）')
+  assert.equal(label('1', '3', 3), '第 1 至 3 话（共 3 章）')
+  assert.equal(label('序章', '尾声', 3), '序章 至 尾声（共 3 章）')
+})
+
+test('旧历史只认唯一标题，章节被更换、删除或有重名时不按下标跳转', () => {
+  const chapters = [{ title: '序', url: 'a' }, { title: '新章节', url: 'b' }]
+  const old = { version: 'all', chapter_title: '序', chapter_index: 1, chapter_url: '' }
+  assert.equal(resumeChapter(chapters, old).index, 0)
+  assert.equal(resumeChapter(chapters, { ...old, chapter_url: 'old' }).index, -1)
+  assert.equal(resumeChapter(chapters, { ...old, chapter_title: '失效' }).index, -1)
+  assert.equal(resumeChapter([...chapters, { title: '序', url: 'c' }], old).index, -1)
+})
+
+test('历史续读保留原记录的版本与章节顺序', () => {
   const all = ['1', '1 Raw', '2', '2 Raw'].map((title, i) => ({ title, url: `page-${i}` }))
   const entry = { chapter_title: '1 Raw', chapter_url: 'page-1', chapter_index: 0, version: 'raw' }
   const { chapters, index } = resumeChapter(all, entry)

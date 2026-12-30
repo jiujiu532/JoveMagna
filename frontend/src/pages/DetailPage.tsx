@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { serverMessage } from '@/catalog/model'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -38,6 +39,8 @@ interface Props {
   onOpenDrawer: () => void
 }
 
+const TagEditor = lazy(() => import('@/catalog/TagEditor').then(({ TagEditor }) => ({ default: TagEditor })))
+const JMAlbum = lazy(() => import('@/jm/JMAlbum').then(({ JMAlbum }) => ({ default: JMAlbum })))
 const CHUNK_SIZE = 48
 
 export function DetailPage({
@@ -53,6 +56,8 @@ export function DetailPage({
   const [version, setVersion] = useState<ChapterVersion>('all')
   const chapters = useMemo(() => chaptersForVersion(allChapters, version), [allChapters, version])
   const [favorited, setFavorited] = useState(false)
+  const [stale, setStale] = useState(false)
+  const [tagsEnabled, setTagsEnabled] = useState(false)
   const [favPending, setFavPending] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -96,11 +101,13 @@ export function DetailPage({
         setVersion('all')
         setChaptersTiming(timing)
         setFavorited(res.favorited)
+        setStale(Boolean(res.stale))
+        setTagsEnabled(Boolean(res.tags_enabled))
         setLoading(false)
       })
-      .catch(() => {
+      .catch((error) => {
         if (request.signal.aborted) return
-        setError('无法获取作品和章节，请稍后重试')
+        setError(serverMessage(error) || '无法获取作品和章节，请稍后重试')
         setLoading(false)
       })
     return () => {
@@ -188,7 +195,7 @@ export function DetailPage({
     setFavPending(true)
     try {
       if (favorited) {
-        await api.removeFavorite(info.url)
+        await api.removeFavorite(info.url, info.source)
         setFavorited(false)
         onNotify('已从书架移除', 'info')
       } else {
@@ -201,8 +208,8 @@ export function DetailPage({
         setFavorited(true)
         onNotify('已加入书架', 'success')
       }
-    } catch {
-      onNotify('书架操作失败，请重试', 'error')
+    } catch (error) {
+      onNotify(serverMessage(error) || '书架操作失败，请重试', 'error')
     } finally {
       setFavPending(false)
     }
@@ -273,7 +280,8 @@ export function DetailPage({
   }
 
   const coverUrl = proxyImgUrl(info?.cover || manga.cover, info?.source || manga.source)
-  const latestChapter = chapters.length > 0 ? chapters[chapters.length - 1] : null
+  const catalogOnly = info?.media_disabled === true
+  const latestChapter = !catalogOnly && chapters.length > 0 ? chapters[chapters.length - 1] : null
 
   if (loading) {
     return (
@@ -305,7 +313,7 @@ export function DetailPage({
       <div className="mx-auto max-w-[1360px] px-4 pt-6 sm:px-8">
         <Button variant="ghost" size="sm" onClick={onBack} className="mb-4">
           <ArrowLeft className="h-4 w-4" />
-          返回画廊
+          返回上一页
         </Button>
         <div className="rounded-xl border border-[var(--err)]/25 bg-[var(--err)]/10 p-8 text-center text-sm text-[var(--err)]">
           <p>{error || '无法加载详情'}</p>
@@ -331,23 +339,25 @@ export function DetailPage({
           <div className="mb-3 flex items-center justify-between">
             <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2 h-7 px-2 text-xs">
               <ArrowLeft className="h-3.5 w-3.5" />
-              返回画廊
+              返回上一页
             </Button>
             <div className="flex items-center gap-1.5">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span>
-                    <CopyButton text={info.url} />
+                    <CopyButton text={info.source === 'JMComic' ? (info.manga_id || info.url.split('/').pop() || '') : info.url} />
                   </span>
                 </TooltipTrigger>
-                <TooltipContent>复制源站链接</TooltipContent>
+                <TooltipContent>{info.source === 'JMComic' ? '复制 JM 编号' : '复制源站链接'}</TooltipContent>
               </Tooltip>
-              <Button variant="outline" size="sm" asChild className="h-7 px-2.5 text-xs">
-                <a href={info.url} target="_blank" rel="noreferrer">
-                  源站
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </Button>
+              {info.source !== 'JMComic' && /^https?:\/\//i.test(info.url) && (
+                <Button variant="outline" size="sm" asChild className="h-7 px-2.5 text-xs">
+                  <a href={info.url} target="_blank" rel="noreferrer">
+                    源站
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </Button>
+              )}
             </div>
           </div>
 
@@ -417,7 +427,7 @@ export function DetailPage({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={chapters.length === 0}
+                  disabled={catalogOnly || chapters.length === 0}
                   onClick={() => onOpenReader(info, chapters, 0, version)}
                   className="h-9 px-4"
                 >
@@ -425,7 +435,7 @@ export function DetailPage({
                   从第 1 话阅读
                 </Button>
 
-                {chapters.length > 1 && (
+                {!catalogOnly && chapters.length > 1 && (
                   <Button
                     type="button"
                     variant="secondary"
@@ -465,7 +475,7 @@ export function DetailPage({
                   type="button"
                   variant="secondary"
                   size="sm"
-                  disabled={queueing || chapters.length === 0}
+                  disabled={catalogOnly || queueing || chapters.length === 0}
                   onClick={handleDownloadDisk}
                   className="h-9 px-3.5"
                 >
@@ -479,7 +489,7 @@ export function DetailPage({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={!zipStage && !zipTarget.length}
+                  disabled={!zipStage && (catalogOnly || !zipTarget.length)}
                   onClick={handleDownloadZip}
                   className="h-9 px-3"
                 >
@@ -510,6 +520,13 @@ export function DetailPage({
 
       {/* 主体：跨源匹配 + 分段高密章节矩阵 */}
       <div className="mx-auto max-w-[1360px] space-y-5 px-4 pt-5 sm:px-8">
+        {stale && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] px-4 py-2 text-sm text-[var(--ink-2)]">
+            <span>来源暂不可用，正在显示书库中上次收录的目录。未保存的正文可能无法打开。</span>
+            <Button variant="outline" size="sm" onClick={() => setReload((n) => n + 1)}>重新获取</Button>
+          </div>
+        )}
+        {tagsEnabled && <Suspense fallback={null}><TagEditor manga={info} onNotify={onNotify} onShelfChange={setFavorited} /></Suspense>}
         <AnimatePresence>
           {crossOpen && (
             <motion.div
@@ -572,12 +589,18 @@ export function DetailPage({
             <div className="flex items-center gap-2.5">
               <Layers className="h-4 w-4 text-[var(--brand)]" />
               <h2 className="text-sm font-semibold text-[var(--ink)]">章节目录</h2>
-              <span className="dk-status-pill h-[22px] text-[11px] text-[var(--ink-2)]">
-                已选 {selectedUrls.size} / {chapters.length}
-              </span>
-              <span className="hidden text-[11px] text-[var(--ink-3)] lg:inline">
-                点击卡片阅读 · 点圆框勾选（Shift 连选）
-              </span>
+              {catalogOnly ? (
+                <span className="text-xs text-[var(--ink-2)]">此作品仅开放目录，暂不提供在线阅读或下载。</span>
+              ) : (
+                <>
+                  <span className="dk-status-pill h-[22px] text-[11px] text-[var(--ink-2)]">
+                    已选 {selectedUrls.size} / {chapters.length}
+                  </span>
+                  <span className="hidden text-[11px] text-[var(--ink-3)] lg:inline">
+                    点击卡片阅读 · 点圆框勾选（Shift 连选）
+                  </span>
+                </>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -621,17 +644,18 @@ export function DetailPage({
                 </div>
               )}
               {chunks.length > 0 && !chapterQuery && (
-                <Button variant="ghost" size="sm" className="h-7.5 px-2.5 text-xs" onClick={selectCurrentPage}>
+                <Button variant="ghost" size="sm" className="h-7.5 px-2.5 text-xs" disabled={catalogOnly} onClick={selectCurrentPage}>
                   选本段
                 </Button>
               )}
-              <Button variant="ghost" size="sm" className="h-7.5 px-2.5 text-xs" onClick={selectAll}>
+              <Button variant="ghost" size="sm" className="h-7.5 px-2.5 text-xs" disabled={catalogOnly} onClick={selectAll}>
                 全选
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
                 className="h-7.5 px-2.5 text-xs"
+                disabled={catalogOnly}
                 onClick={() => selectLatestN(10)}
               >
                 最新 10 话
@@ -731,6 +755,7 @@ export function DetailPage({
                   >
                     <button
                       type="button"
+                      disabled={catalogOnly}
                       onClick={() => onOpenReader(info, chapters, idx, version)}
                       className="min-w-0 flex-1 text-left focus:outline-none"
                     >
@@ -751,6 +776,7 @@ export function DetailPage({
                     {/* 右侧精致圆角勾选器（支持 Shift 区间连选） */}
                     <button
                       type="button"
+                      disabled={catalogOnly}
                       onClick={(e) => toggleSelect(ch.url, pos, e.shiftKey)}
                       aria-label={`选择 ${ch.title}`}
                       aria-pressed={checked}
@@ -780,17 +806,22 @@ export function DetailPage({
             </div>
           )}
         </div>
+        {info.source === 'JMComic' && (
+          <Suspense fallback={<p role="status" className="text-sm text-[var(--ink-2)]">正在获取 JM 信息…</p>}>
+            <JMAlbum manga={info} onNotify={onNotify} />
+          </Suspense>
+        )}
       </div>
 
       {/* 物理悬浮批量操作胶囊：勾选章节后底部平滑弹出 */}
       <AnimatePresence>
-        {selectedChapters.length > 0 && (
+        {!catalogOnly && selectedChapters.length > 0 && (
           <motion.div
             initial={{ opacity: 0, y: 24, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.96 }}
             transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-            className="fixed bottom-16 left-1/2 z-40 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)]/96 px-2 py-2 shadow-2xl backdrop-blur-xl sm:gap-2.5 sm:rounded-full sm:px-4 md:bottom-6"
+            className="fixed bottom-16 left-1/2 z-40 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)]/96 px-2 py-2 shadow-2xl backdrop-blur-xl sm:gap-2.5 sm:rounded-full sm:px-4 lg:bottom-6"
           >
             <span className="text-xs font-semibold text-[var(--ink)] tabular-nums">
               已选 {selectedChapters.length} 话

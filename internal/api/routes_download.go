@@ -8,10 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 
 	"jovecomic/internal/downloader"
+	"jovecomic/internal/httpclient"
 	"jovecomic/internal/store"
 )
 
@@ -155,29 +155,16 @@ func (s *Server) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
 
 	// 先完整生成并关闭归档，避免缺页或磁盘写入失败后仍返回 200。
 	ctx := r.Context()
-	tmp, err := os.CreateTemp("", "jovecomic-*.zip")
-	if err != nil {
-		writeZipError(w, err)
-		return
-	}
-	defer os.Remove(tmp.Name())
+	var staging httpclient.ArchiveBuffer
+	defer staging.Close()
 	checksum := crc32.NewIEEE()
-	err = downloader.StreamZip(ctx, io.MultiWriter(tmp, checksum), s.engine, body.Title, s.downloadSource(src), body.Chapters)
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
+	err := downloader.StreamZip(ctx, io.MultiWriter(&staging, checksum), s.engine, body.Title, s.downloadSource(src), body.Chapters)
 	if err != nil {
 		writeZipError(w, err)
 		return
 	}
-	archive, err := os.Open(tmp.Name())
-	if err != nil {
-		writeZipError(w, err)
-		return
-	}
-	defer archive.Close()
-	info, err := archive.Stat()
-	if err != nil || info.Size() == 0 {
+	archive, size, err := staging.Seal()
+	if err != nil || size == 0 {
 		writeZipError(w, err)
 		return
 	}
@@ -189,10 +176,10 @@ func (s *Server) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
 	safeName := downloader.SanitizeFilename(body.Title) + ".zip"
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape(safeName)))
-	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("X-Archive-CRC32", fmt.Sprintf("%08x", checksum.Sum32()))
 	w.Header().Set("X-Accel-Buffering", "no")
-	if _, err := io.CopyN(zipResponse{ctx, w}, archive, info.Size()); err != nil || ctx.Err() != nil {
+	if _, err := io.CopyN(zipResponse{ctx, w}, archive, size); err != nil || ctx.Err() != nil {
 		// 已开始发送后不能改写为 JSON，客户端通过长度识别中断。
 		return
 	}

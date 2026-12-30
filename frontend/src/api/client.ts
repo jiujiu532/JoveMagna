@@ -50,7 +50,7 @@ async function sendPrivate(url: string, init: RequestInit = {}) {
   return res
 }
 
-async function req<T>(url: string, init?: RequestInit): Promise<T> {
+export async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await sendPrivate(url, init)
   if (!res.ok) {
     const txt = await res.text().catch(() => res.statusText)
@@ -164,7 +164,7 @@ export const api = {
   getChapterImages: (url: string, source = '', signal?: AbortSignal) => {
     const p = new URLSearchParams({ url })
     if (source) p.set('source', source)
-    return req<{ images: string[] }>(`/api/chapter-images?${p.toString()}`, { signal })
+    return req<{ images: string[]; manifest?: string }>(`/api/chapter-images?${p.toString()}`, { signal })
   },
 
   crossSource: (title: string, currentSource: string) => {
@@ -220,8 +220,9 @@ export const api = {
   cancelTask: (id: number) => req('/api/download/cancel/' + id, { method: 'POST' }),
   cancelAllDownloads: () => req('/api/download/cancel-all', { method: 'POST' }),
   clearFinishedDownloads: () => req('/api/download/clear-finished', { method: 'POST' }),
-  getDownloadLogs: () => req<string[]>('/api/download/logs'),
-  getDownloadHistory: () => req<DownloadLogEntry[]>('/api/download/history'),
+  // 旧服务在首次使用或清空记录后可能返回 null，不能把它传给列表组件。
+  getDownloadLogs: async () => (await req<string[] | null>('/api/download/logs')) ?? [],
+  getDownloadHistory: async () => (await req<DownloadLogEntry[] | null>('/api/download/history')) ?? [],
   clearDownloadHistory: () => req('/api/download/history/clear', { method: 'POST' }),
 
   getFavorites: (group = '') => {
@@ -230,10 +231,10 @@ export const api = {
   },
   addFavorite: (item: { title: string; url: string; cover: string; source: string; group?: string }) =>
     req('/api/favorites/add', { method: 'POST', body: JSON.stringify(item) }),
-  removeFavorite: (url: string) =>
-    req('/api/favorites/remove', { method: 'POST', body: JSON.stringify({ url }) }),
-  updateFavoriteGroup: (url: string, group: string) =>
-    req('/api/favorites/update-group', { method: 'POST', body: JSON.stringify({ url, group }) }),
+  removeFavorite: (url: string, source: string) =>
+    req('/api/favorites/remove', { method: 'POST', body: JSON.stringify({ url, source }) }),
+  updateFavoriteGroup: (url: string, group: string, source: string) =>
+    req('/api/favorites/update-group', { method: 'POST', body: JSON.stringify({ url, group, source }) }),
   addGroup: (name: string) =>
     req<{ ok: boolean; groups: string[] }>('/api/favorites/groups/add', {
       method: 'POST',

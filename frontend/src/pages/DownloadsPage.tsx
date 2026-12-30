@@ -33,6 +33,7 @@ import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { downloadRange } from '@/lib/chapterVersion'
 import { cn } from '@/lib/utils'
 import type {
   AppConfig,
@@ -596,7 +597,7 @@ export function DownloadsPage({
                   <div className="min-w-0">
                     <div className="font-medium text-[var(--ink)]">{h.manga_title}</div>
                     <div className="mt-0.5 text-xs text-[var(--ink-2)] tabular-nums">
-                      {h.source} · 第 {h.from_chapter} ~ {h.to_chapter} 话（共 {h.count} 章）
+                      {h.source} · {downloadRange(h)}
                     </div>
                   </div>
                   <div className="flex items-center gap-2.5 text-xs text-[var(--ink-2)]">
